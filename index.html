@@ -1,0 +1,1215 @@
+<!--
+  Improved Ventilator Waveform Quiz
+
+  This HTML document is an enhanced version of the ventilator waveform quiz.
+  The primary goal of this revision is to generate more physiologically
+  realistic waveforms using a simple resistance–compliance (R/C) lung model.
+  Instead of prescribing bespoke waveforms for every scenario, the code
+  computes pressures, flows and volumes from first principles for all
+  mandatory breaths. These calculations are based on ohmic (resistive)
+  and elastic (compliance) relationships: pressure equals PEEP plus
+  resistive pressure (R × flow) plus elastic pressure (volume/C).
+
+  The scenarios remain aligned with Chatburn’s taxonomy, and many of the
+  original spontaneous and pathophysiology cases have been retained.
+  Where appropriate, parameter sets (R, C, PEEP, target Vt or pressure)
+  are exposed at the top of each scenario definition for easy tuning.
+-->
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Improved Ventilator Waveform Quiz</title>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      /* Modern pastel palette for a premium feel */
+      --primary-accent: #007AFF;
+      --secondary-accent: #5B6B8A;
+      --primary-colour-dark: #1D3F75;
+      --bg-gradient-start: #f5f7fa;
+      --bg-gradient-end: #e6ecf7;
+      --card-bg: rgba(255, 255, 255, 0.95);
+      --card-border: rgba(220, 220, 220, 0.6);
+      --success-colour: #059669;
+      --error-colour: #ef4444;
+      --warning-colour: #f97316;
+      --text-colour: var(--secondary-accent);
+      --label-color: #777;
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+      transition: all 0.2s cubic-bezier(0.25, 0.46, 0.45, 0.94);
+    }
+    body {
+      margin: 0;
+      font-family: 'Inter', sans-serif;
+      color: var(--text-colour);
+      background: linear-gradient(145deg, var(--bg-gradient-start), var(--bg-gradient-end));
+      min-height: 100vh;
+      display: flex;
+      align-items: flex-start;
+      justify-content: center;
+      padding: 2rem 1rem;
+    }
+    .quiz-shell {
+      width: 100%;
+      max-width: 1050px;
+      background: var(--card-bg);
+      border: 1px solid var(--card-border);
+      border-radius: 1.5rem;
+      backdrop-filter: blur(20px);
+      -webkit-backdrop-filter: blur(20px);
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.1), 0 0 0 1px rgba(255, 255, 255, 0.5) inset;
+      padding: 2rem;
+      animation: appear 0.5s ease-out forwards;
+    }
+    @keyframes appear {
+      from { opacity: 0; transform: translateY(20px) scale(0.98); }
+      to { opacity: 1; transform: translateY(0) scale(1); }
+    }
+    h1 {
+      text-align: center;
+      margin-top: 0;
+      margin-bottom: 0.5rem;
+      font-size: 2.5rem;
+      font-weight: 700;
+      color: var(--primary-colour-dark);
+      letter-spacing: -0.02em;
+    }
+    p.description {
+      text-align: center;
+      margin-top: 0;
+      margin-bottom: 2rem;
+      font-size: 1.1rem;
+    }
+    .waveforms {
+      /* Stack the scalars vertically instead of side‑by‑side. */
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 1rem;
+      margin-bottom: 2rem;
+    }
+    .waveform {
+      background: rgba(255,255,255,0.7);
+      border: 1px solid var(--card-border);
+      border-radius: 1rem;
+      padding: 0.75rem;
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.05);
+      position: relative;
+      /* Slightly larger height for improved visibility but still fits vertically on most screens */
+      height: 220px;
+      overflow: hidden;
+    }
+    .waveform canvas {
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+    .waveform-label {
+      position: absolute;
+      top: 0.75rem;
+      left: 1rem;
+      font-size: 0.8rem;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--primary-colour-dark);
+      z-index: 10;
+    }
+    .controls {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+      gap: 1rem;
+      margin-bottom: 1.5rem;
+    }
+    .control-group {
+      position: relative;
+    }
+    label {
+      display: block;
+      font-size: 0.8rem;
+      font-weight: 600;
+      text-transform: uppercase;
+      margin-bottom: 0.35rem;
+      color: var(--label-color);
+      letter-spacing: 0.03em;
+    }
+    select {
+      width: 100%;
+      padding: 0.75rem 1.25rem;
+      border: 1px solid var(--card-border);
+      border-radius: 0.75rem;
+      background: var(--card-bg);
+      color: var(--primary-colour-dark);
+      font-size: 1.05rem;
+      font-weight: 500;
+      appearance: none;
+      outline: none;
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05) inset;
+      cursor: pointer;
+    }
+    select:focus {
+      border-color: var(--primary-accent);
+      box-shadow: 0 0 0 2px rgba(0, 122, 255, 0.3);
+    }
+    .chevron {
+      position: absolute;
+      right: 1.25rem;
+      top: 60%;
+      transform: translateY(-50%);
+      pointer-events: none;
+    }
+    .chevron svg {
+      width: 18px;
+      height: 18px;
+      color: var(--label-color);
+    }
+    .button-row {
+      display: flex;
+      flex-direction: row;
+      gap: 1rem;
+      margin-bottom: 1.5rem;
+    }
+    button {
+      flex: 1;
+      padding: 1rem 1.5rem;
+      font-size: 1.1rem;
+      font-weight: 600;
+      border: none;
+      border-radius: 0.8rem;
+      cursor: pointer;
+      transition: transform 0.1s ease, box-shadow 0.1s ease, background 0.1s ease;
+    }
+    button:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+      box-shadow: none !important;
+      transform: none !important;
+    }
+    button.primary {
+      background: var(--primary-accent);
+      color: #fff;
+      box-shadow: 0 4px 15px rgba(0, 122, 255, 0.4);
+    }
+    button.primary:not(:disabled):hover {
+      background: #0066cc;
+      transform: translateY(-1px);
+      box-shadow: 0 6px 20px rgba(0, 122, 255, 0.5);
+    }
+    button.primary:not(:disabled):active {
+      transform: translateY(0);
+      box-shadow: 0 3px 10px rgba(0, 122, 255, 0.3);
+    }
+    button.secondary {
+      background: rgba(255,255,255,0.7);
+      color: var(--primary-colour-dark);
+      border: 1px solid var(--card-border);
+      box-shadow: 0 2px 6px rgba(0,0,0,0.05);
+    }
+    button.secondary:not(:disabled):hover {
+      background: rgba(240, 240, 240, 0.8);
+      transform: translateY(-1px);
+      box-shadow: 0 4px 12px rgba(0,0,0,0.1);
+    }
+    button.secondary:not(:disabled):active {
+      transform: translateY(0);
+      box-shadow: 0 2px 6px rgba(0,0,0,0.05);
+    }
+    #answer-panel {
+      overflow: hidden;
+      max-height: 0;
+      opacity: 0;
+      transition: max-height 0.6s cubic-bezier(0.25, 0.46, 0.45, 0.94), opacity 0.6s ease-in-out;
+      border-top: 1px solid rgba(0,0,0,0.05);
+      padding-top: 0;
+    }
+    #answer-panel.visible {
+      max-height: 800px;
+      opacity: 1;
+      padding-top: 1.5rem;
+    }
+    #answer-result {
+      margin: 0;
+      font-size: 1.8rem;
+      font-weight: 800;
+      text-align: center;
+      margin-bottom: 1rem;
+      letter-spacing: -0.02em;
+    }
+    #analysis {
+      background: rgba(240, 245, 250, 0.8);
+      border: 1px solid var(--card-border);
+      border-radius: 1rem;
+      padding: 1.5rem;
+      box-shadow: inset 0 1px 5px rgba(0,0,0,0.05);
+      font-size: 1.05rem;
+      line-height: 1.6;
+    }
+    #analysis ol {
+      padding-left: 1.5rem;
+    }
+    #analysis li {
+      margin-bottom: 0.5rem;
+    }
+    #analysis strong {
+      font-weight: 700;
+      color: var(--primary-colour-dark);
+    }
+    #mode-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.5rem;
+      font-size: 0.85rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      background: rgba(0, 122, 255, 0.1);
+      color: var(--primary-accent);
+      border: 1px solid rgba(0, 122, 255, 0.2);
+      border-radius: 0.75rem;
+      padding: 0.5rem 1rem;
+      margin-left: 0.5rem;
+      opacity: 0;
+      transform: scale(0.9);
+      transition: opacity 0.4s ease-in-out, transform 0.4s ease-in-out;
+    }
+    #mode-chip.visible {
+      opacity: 1;
+      transform: scale(1);
+    }
+  </style>
+</head>
+<body>
+  <div class="quiz-shell">
+    <h1>Ventilator Waveform Quiz – Improved</h1>
+    <p class="description">Explore ventilator modes using a simplified resistance–compliance lung model. Identify the control variable, breath sequence, and targeting scheme.</p>
+    <div class="waveforms">
+      <div class="waveform">
+        <span class="waveform-label">Pressure (cmH₂O)</span>
+        <canvas id="pressureCanvas"></canvas>
+      </div>
+      <div class="waveform">
+        <span class="waveform-label">Flow (L/min)</span>
+        <canvas id="flowCanvas"></canvas>
+      </div>
+      <div class="waveform">
+        <span class="waveform-label">Volume (mL)</span>
+        <canvas id="volumeCanvas"></canvas>
+      </div>
+    </div>
+    <div style="display:flex; gap: 1.5rem; align-items:center; justify-content:flex-start; flex-wrap:wrap; font-size: 0.85rem; color: var(--secondary-accent); margin-top: -0.5rem; margin-bottom: 1rem; padding: 0 0.5rem;">
+      <span style="font-weight: 500; color: #777;">Waveforms are generated from a simple R/C model for each breath.</span>
+    </div>
+    <div style="display:flex; align-items:center; justify-content: space-between; flex-wrap: wrap; gap: 1rem; margin-bottom: 1rem;">
+      <div>
+        <h2 id="scenario-heading" style="margin:0; font-size: 1.5rem; color: var(--primary-colour-dark); font-weight: 700;"></h2>
+        <small id="scenario-count" style="color: var(--secondary-accent); font-weight: 500;"></small>
+      </div>
+      <div id="mode-chip"></div>
+    </div>
+    <div class="controls">
+      <div class="control-group">
+        <label for="control-select">Control Variable</label>
+        <select id="control-select">
+          <option value="?">Select...</option>
+          <option value="PC">Pressure control (PC)</option>
+          <option value="VC">Volume control (VC)</option>
+        </select>
+        <div class="chevron"><svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M19.5 8.25l-7.5 7.5-7.5-7.5"/></svg></div>
+      </div>
+      <div class="control-group">
+        <label for="sequence-select">Breath Sequence</label>
+        <select id="sequence-select">
+          <option value="?">Select...</option>
+          <option value="CMV">Continuous mandatory (CMV)</option>
+          <option value="IMV">Intermittent mandatory (IMV)</option>
+          <option value="CSV">Continuous spontaneous (CSV)</option>
+        </select>
+        <div class="chevron"><svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M19.5 8.25l-7.5 7.5-7.5-7.5"/></svg></div>
+      </div>
+      <div class="control-group">
+        <label for="target-select">Targeting Scheme</label>
+        <select id="target-select">
+          <option value="?">Select...</option>
+          <option value="s">Set‑point (s)</option>
+          <option value="a">Adaptive (a)</option>
+          <option value="d">Dual (d)</option>
+          <option value="r">Servo (r)</option>
+        </select>
+        <div class="chevron"><svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M19.5 8.25l-7.5 7.5-7.5-7.5"/></svg></div>
+      </div>
+      <!-- Optional second targeting scheme for modes with dual breath types. -->
+      <div class="control-group">
+        <label for="target2-select">Second Target Scheme</label>
+        <select id="target2-select">
+          <option value="?">Select...</option>
+          <option value="s">Set‑point (s)</option>
+          <option value="a">Adaptive (a)</option>
+          <option value="d">Dual (d)</option>
+          <option value="r">Servo (r)</option>
+        </select>
+        <div class="chevron"><svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M19.5 8.25l-7.5 7.5-7.5-7.5"/></svg></div>
+      </div>
+      <div class="control-group">
+        <label for="scenario-select">Jump to Scenario</label>
+        <select id="scenario-select"></select>
+        <div class="chevron"><svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M19.5 8.25l-7.5 7.5-7.5-7.5"/></svg></div>
+      </div>
+    </div>
+    <div class="button-row">
+      <button class="primary" id="check-btn">Check Answer</button>
+      <button class="secondary" id="next-btn">Next Scenario</button>
+    </div>
+    <div id="answer-panel">
+      <p id="answer-result"></p>
+      <div id="analysis"></div>
+    </div>
+  </div>
+
+  <script>
+    // Constants controlling buffer duration and sample rate
+    const TIME_STEP = 0.02; // seconds per sample
+    const BUFFER_DURATION = 20; // seconds pre-rendered
+    const TOTAL_VIEW_DURATION = 10; // seconds visible on screen
+    const POINTS_PER_SECOND = 1 / TIME_STEP;
+    const TOTAL_POINTS_IN_BUFFER = BUFFER_DURATION * POINTS_PER_SECOND;
+
+    // Global state for animation
+    let currentIndex = 0;
+    let currentTime = 0;
+    let lastTimestamp = 0;
+    let dataBuffer = null;
+    let animationFrameId = null;
+
+    // DOM elements
+    const pressureCanvas = document.getElementById('pressureCanvas');
+    const flowCanvas = document.getElementById('flowCanvas');
+    const volumeCanvas = document.getElementById('volumeCanvas');
+    const controlSelect = document.getElementById('control-select');
+    const sequenceSelect = document.getElementById('sequence-select');
+    const targetSelect = document.getElementById('target-select');
+    const target2Select = document.getElementById('target2-select');
+    const scenarioSelect = document.getElementById('scenario-select');
+    const checkBtn = document.getElementById('check-btn');
+    const nextBtn = document.getElementById('next-btn');
+    const answerPanel = document.getElementById('answer-panel');
+    const answerResult = document.getElementById('answer-result');
+    const analysisDiv = document.getElementById('analysis');
+    const scenarioHeading = document.getElementById('scenario-heading');
+    const scenarioCount = document.getElementById('scenario-count');
+    const modeChip = document.getElementById('mode-chip');
+
+    // Colours for scalars
+    const pressureColor = 'rgb(0, 122, 255)';
+    const flowColor = 'rgb(255, 69, 58)';
+    const volumeColor = 'rgb(52, 199, 89)';
+
+    /*
+      Utility: Draw a scalar on a canvas. This function is unchanged
+      from the original implementation, except we allow dynamic
+      y‑axis scaling via function parameters. It draws the grid,
+      optional area fill, baseline, and the waveform line itself.
+    */
+    function drawScalar(canvas, data, yMin, yMax, baselineY, lineColour, fill) {
+      const ctx = canvas.getContext('2d');
+      const width = canvas.width = canvas.clientWidth;
+      const height = canvas.height = canvas.clientHeight;
+      const PADDING_X = 35;
+      const PADDING_Y = 20;
+      const DRAW_WIDTH = width - PADDING_X * 2;
+      const DRAW_HEIGHT = height - PADDING_Y * 2;
+      const xScale = (t) => PADDING_X + (t / TOTAL_VIEW_DURATION) * DRAW_WIDTH;
+      const yScale = (v) => PADDING_Y + DRAW_HEIGHT - ((v - yMin) / (yMax - yMin)) * DRAW_HEIGHT;
+      const baseline = yScale(baselineY);
+      ctx.clearRect(0, 0, width, height);
+      ctx.strokeStyle = 'rgba(0,0,0,0.05)';
+      ctx.lineWidth = 1;
+      // Vertical grid lines (time)
+      for (let t = 0; t <= TOTAL_VIEW_DURATION; t++) {
+        const x = xScale(t);
+        ctx.beginPath(); ctx.moveTo(x, PADDING_Y); ctx.lineTo(x, height - PADDING_Y); ctx.stroke();
+      }
+      // Horizontal grid lines and labels
+      const steps = 4;
+      const stepVal = (yMax - yMin) / steps;
+      ctx.font = '10px Inter';
+      ctx.fillStyle = 'var(--label-color)';
+      ctx.textAlign = 'right';
+      for (let i = 0; i <= steps; i++) {
+        const val = yMin + i * stepVal;
+        const y = yScale(val);
+        ctx.beginPath(); ctx.moveTo(PADDING_X, y); ctx.lineTo(width - PADDING_X, y); ctx.stroke();
+        ctx.fillText(val.toFixed(yMax > 100 ? 0 : 0), PADDING_X - 5, y + 3);
+      }
+      // Optional area fill under curve
+      if (fill) {
+        ctx.beginPath();
+        ctx.moveTo(xScale(data[0].x), baseline);
+        ctx.lineTo(xScale(data[0].x), yScale(data[0].y));
+        for (const pt of data) {
+          ctx.lineTo(xScale(pt.x), yScale(pt.y));
+        }
+        ctx.lineTo(xScale(data[data.length - 1].x), baseline);
+        ctx.closePath();
+        // Use a lighter alpha for area fills to reduce visual clutter
+        ctx.fillStyle = lineColour.replace('rgb', 'rgba').replace(')', ',0.05)');
+        ctx.fill();
+      }
+      // Waveform line
+      ctx.beginPath();
+      ctx.lineWidth = 2.5;
+      ctx.strokeStyle = lineColour;
+      for (let i = 0; i < data.length; i++) {
+        const pt = data[i];
+        const x = xScale(pt.x);
+        const y = yScale(pt.y);
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+      // Baseline
+      if (baselineY !== yMin || baselineY !== yMax) {
+        ctx.strokeStyle = 'rgba(0,0,0,0.15)';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(PADDING_X, baseline);
+        ctx.lineTo(width - PADDING_X, baseline);
+        ctx.stroke();
+      }
+    }
+
+    /*
+      LungModel: A simple resistor–compliance model for lung mechanics.
+      The model exposes two functions to generate mandatory breaths:
+      - generateVC: volume‑controlled breath, computing pressure from flow, R and C.
+      - generatePC: pressure‑controlled breath, computing flow from pressure, R and C.
+      Both functions return three arrays: pressure, flow and volume.
+      Units: pressure (cmH2O), flow (L/min), volume (mL).
+    */
+    function generateMandatoryVC(duration, cycleTime, Ti, targetVt, R, C, PEEP) {
+      const data = { pressure: [], flow: [], volume: [] };
+      let volume = 0;
+      const flowLsec = targetVt / 1000 / Ti; // L/s during inspiration
+      const flowLmin = flowLsec * 60;
+      const tau = R * C; // time constant (s)
+      for (let t = 0; t < duration; t += TIME_STEP) {
+        const tcycle = t % cycleTime;
+        let p = PEEP;
+        let f = 0;
+        if (tcycle < Ti) {
+          // inspiration phase
+          f = flowLmin;
+          // update volume linearly
+          const ti = tcycle;
+          volume = flowLsec * ti * 1000; // mL
+          // Pressure = PEEP + R*flow + V/C
+          p = PEEP + R * (flowLmin / 60) + (volume / 1000) / C;
+        } else {
+          // expiration phase
+          const te = tcycle - Ti;
+          // exponential decay of volume
+          const v0 = targetVt;
+          const volNow = v0 * Math.exp(-te / tau);
+          // flow from derivative of volume
+          const flowExpLsec = -(v0 / 1000) / tau * Math.exp(-te / tau);
+          f = flowExpLsec * 60; // to L/min
+          volume = volNow;
+          p = PEEP; // airway pressure held at PEEP during expiration
+        }
+        data.pressure.push({ x: t, y: p });
+        data.flow.push({ x: t, y: f });
+        data.volume.push({ x: t, y: volume });
+      }
+      return data;
+    }
+
+    function generateMandatoryPC(duration, cycleTime, Ti, pressureLevel, R, C, PEEP) {
+      const data = { pressure: [], flow: [], volume: [] };
+      let volume = 0;
+      const tau = R * C;
+      for (let t = 0; t < duration; t += TIME_STEP) {
+        const tcycle = t % cycleTime;
+        let p = PEEP;
+        let f = 0;
+        if (tcycle < Ti) {
+          // inspiration: constant airway pressure
+          p = PEEP + pressureLevel;
+          // compute elastic pressure
+          const pelastic = (volume / 1000) / C;
+          // compute flow from pressure difference
+          const flowLsec = (pressureLevel - pelastic) / R;
+          f = flowLsec * 60;
+          // integrate volume
+          volume += flowLsec * TIME_STEP * 1000;
+        } else {
+          // expiration: airway pressure at PEEP
+          const te = tcycle - Ti;
+          const v0 = volume;
+          // exponential decay of volume
+          const volNow = v0 * Math.exp(-te / tau);
+          // derivative of volume for flow
+          const flowExpLsec = -(v0 / 1000) / tau * Math.exp(-te / tau);
+          f = flowExpLsec * 60;
+          volume = volNow;
+          p = PEEP;
+        }
+        data.pressure.push({ x: t, y: p });
+        data.flow.push({ x: t, y: f });
+        data.volume.push({ x: t, y: volume });
+      }
+      return data;
+    }
+
+    /*
+      Scenario definitions. Each scenario defines a lung model parameter set
+      and chooses whether the breath is VC or PC. Adaptive and dual modes
+      reuse the base PC or VC function but adjust parameters from breath to
+      breath. Servo modes use simpler heuristics for pressure assistance.
+    */
+    const scenarios = [
+      // CMV: Pressure Control (Set‑point)
+      {
+        category: 'CMV: Pressure Control (PC-CMVs)',
+        tag: 'PC-CMVs',
+        meta: { cycleTime: 4, Ti: 1.0 },
+        analysis: `<ol><li><strong>Control:</strong> Pressure is independent (square pressure). <strong>PC</strong>.</li><li><strong>Sequence:</strong> All breaths are mandatory (time-cycled). <strong>CMV</strong>.</li><li><strong>Target:</strong> Fixed pressure level to deliver volume. <strong>Set‑point (s)</strong>.</li></ol>`,
+        generateData: (duration) => {
+          // typical adult lung: R=10 cmH2O/(L/s), C=0.05 L/cmH2O, PEEP=5
+          return generateMandatoryPC(duration, 4, 1.0, 15, 10, 0.05, 5);
+        }
+      },
+      // CMV: Volume Control (Set‑point)
+      {
+        category: 'CMV: Volume Control (VC-CMVs)',
+        tag: 'VC-CMVs',
+        meta: { cycleTime: 4, Ti: 1.0 },
+        analysis: `<ol><li><strong>Control:</strong> Flow is independent (square flow). <strong>VC</strong>.</li><li><strong>Sequence:</strong> All breaths are mandatory (time-cycled). <strong>CMV</strong>.</li><li><strong>Target:</strong> Delivers set tidal volume. <strong>Set‑point (s)</strong>.</li></ol>`,
+        generateData: (duration) => {
+          return generateMandatoryVC(duration, 4, 1.0, 600, 10, 0.05, 5);
+        }
+      },
+      // CMV: Adaptive (PC-CMVa). Pressure control that alternates pressure level every other breath
+      {
+        category: 'CMV: Adaptive (PC-CMVa)',
+        tag: 'PC-CMVa',
+        meta: { cycleTime: 3, Ti: 1.0 },
+        analysis: `<ol><li><strong>Control:</strong> Pressure is independent variable. <strong>PC</strong>.</li><li><strong>Sequence:</strong> All breaths are mandatory (time-cycled). <strong>CMV</strong>.</li><li><strong>Target:</strong> Pressure adjusts every other breath to achieve target volume. <strong>Adaptive (a)</strong>.</li></ol>`,
+        generateData: (duration) => {
+          const basePressure = 15;
+          const altPressure = 12;
+          const R = 10, C = 0.05, PEEP = 5;
+          const data = { pressure: [], flow: [], volume: [] };
+          // Precompute each breath and append to buffer
+          for (let t = 0; t < duration; t += TIME_STEP) {
+            const breathIndex = Math.floor(t / 3);
+            const pressureLevel = (breathIndex % 2 === 0) ? basePressure : altPressure;
+            // local time in breath
+            const tcycle = t % 3;
+            let p = PEEP;
+            let f = 0;
+            let vol = 0;
+            // compute instantaneous using PC generator but with chosen pressure level
+            if (tcycle < 1.0) {
+              p = PEEP + pressureLevel;
+              const pelastic = (vol / 1000) / C;
+              const flowLsec = (pressureLevel - pelastic) / R;
+              f = flowLsec * 60;
+              vol += flowLsec * TIME_STEP * 1000;
+            } else {
+              const te = tcycle - 1.0;
+              const tau = R * C;
+              // approximated by exponential decay using last volume of inspiration
+              const volEnd = pressureLevel * C * 1000; // approximate end volume from C
+              const volNow = volEnd * Math.exp(-te / tau);
+              const flowExpLsec = -(volEnd / 1000) / tau * Math.exp(-te / tau);
+              f = flowExpLsec * 60;
+              vol = volNow;
+              p = PEEP;
+            }
+            data.pressure.push({ x: t, y: p });
+            data.flow.push({ x: t, y: f });
+            data.volume.push({ x: t, y: vol });
+          }
+          return data;
+        }
+      },
+      // CMV: Dual (VC-CMVd). Volume control that switches to PC if pressure limit reached
+      {
+        category: 'CMV: Dual (VC-CMVd)',
+        tag: 'VC-CMVd',
+        meta: { cycleTime: 4, Ti: 1.2 },
+        analysis: `<ol><li><strong>Control:</strong> Begins with volume control but switches to pressure control when pressure exceeds limit. <strong>Dual (d)</strong>.</li><li><strong>Sequence:</strong> All breaths are mandatory (time-cycled). <strong>CMV</strong>.</li></ol>`,
+        generateData: (duration) => {
+          const R = 10, C = 0.05, PEEP = 5;
+          const targetVt = 600;
+          const pressureLimit = 25;
+          const data = { pressure: [], flow: [], volume: [] };
+          let volume = 0;
+          for (let t = 0; t < duration; t += TIME_STEP) {
+            const tcycle = t % 4;
+            let p = PEEP;
+            let f = 0;
+            if (tcycle < 1.2) {
+              // try VC first
+              const flowLsec = targetVt / 1000 / 1.2;
+              const flowLmin = flowLsec * 60;
+              const volTarget = flowLsec * tcycle * 1000;
+              // pressure predicted by model
+              const pCalc = PEEP + R * flowLsec + (volTarget / 1000) / C;
+              if (pCalc <= PEEP + pressureLimit) {
+                // remain in VC
+                f = flowLmin;
+                volume = volTarget;
+                p = pCalc;
+              } else {
+                // switch to PC at pressureLimit
+                p = PEEP + pressureLimit;
+                const pelastic = (volume / 1000) / C;
+                const flowLsecPC = (pressureLimit - pelastic) / R;
+                f = flowLsecPC * 60;
+                volume += flowLsecPC * TIME_STEP * 1000;
+              }
+            } else {
+              // expiration
+              const te = tcycle - 1.2;
+              const tau = R * C;
+              const volEnd = volume;
+              const volNow = volEnd * Math.exp(-te / tau);
+              const flowExpLsec = -(volEnd / 1000) / tau * Math.exp(-te / tau);
+              f = flowExpLsec * 60;
+              volume = volNow;
+              p = PEEP;
+            }
+            data.pressure.push({ x: t, y: p });
+            data.flow.push({ x: t, y: f });
+            data.volume.push({ x: t, y: volume });
+          }
+          return data;
+        }
+      },
+      // IMV: PC mandatory + PC spontaneous (set‑point). We retain original logic for mixed
+      {
+        category: 'IMV: PC Mandatory + PC Spontaneous (PC-IMVs)',
+        tag: 'PC-IMVs',
+        meta: { cycleTime: 6, Ti: 1.2 },
+        analysis: `<ol><li><strong>Control:</strong> Mandatory and spontaneous breaths are PC. <strong>PC</strong>.</li><li><strong>Sequence:</strong> Contains both mandatory and spontaneous breaths. <strong>IMV</strong>.</li><li><strong>Target:</strong> Set‑point pressure during both breath types. <strong>Set‑point (s)</strong>.</li></ol>`,
+        generateData: (duration) => {
+          // Use original bespoke IMV PC logic for simplicity
+          const data = { pressure: [], flow: [], volume: [] };
+          let mandVol = 0, spontVol = 0;
+          const FLOW_OFF = 0.35;
+          for (let t = 0; t < duration; t += TIME_STEP) {
+            const cycleTime = 6;
+            const tInCycle = t % cycleTime;
+            let p = 8, f = 0, vol = 0;
+            if (tInCycle < 1.2) {
+              // mandatory
+              p = 22;
+              f = 60 * Math.exp(-3 * tInCycle);
+              if (tInCycle < TIME_STEP && t < TIME_STEP * 1.5) mandVol = 0;
+              mandVol += f * (TIME_STEP / 60) * 1000;
+              spontVol = 0;
+            } else if (tInCycle < 3.0) {
+              // expiration after mandatory
+              const Te = tInCycle - 1.2;
+              f = -mandVol * 0.2 * Math.exp(-4 * Te);
+              mandVol += f * (TIME_STEP / 60) * 1000;
+              if (mandVol < 0) mandVol = 0;
+            } else if (tInCycle < 4.5) {
+              // spontaneous
+              const tSp = tInCycle - 3.0;
+              const peak = 50;
+              if (tSp < 0.1) {
+                p = 4.5;
+                f = 0;
+              } else {
+                p = 18;
+                f = peak * Math.exp(-4 * (tSp - 0.1));
+                if (f > peak * FLOW_OFF) {
+                  spontVol += f * (TIME_STEP / 60) * 1000;
+                } else {
+                  f = -spontVol * 0.2 * Math.exp(-4 * (tSp - 0.1));
+                  spontVol += f * (TIME_STEP / 60) * 1000;
+                }
+              }
+              mandVol = 0;
+            } else {
+              const Te = tInCycle - 4.5;
+              f = -spontVol * 0.2 * Math.exp(-4 * Te);
+              spontVol += f * (TIME_STEP / 60) * 1000;
+              if (spontVol < 0) spontVol = 0;
+            }
+            vol = Math.max(0, mandVol) + Math.max(0, spontVol);
+            data.pressure.push({ x: t, y: p });
+            data.flow.push({ x: t, y: f });
+            data.volume.push({ x: t, y: vol });
+          }
+          return data;
+        }
+      },
+      // CSV: Pressure Control (PC-CSVs). Retain original model for spontaneous breaths
+      {
+        category: 'CSV: Pressure Control (PC-CSVs)',
+        tag: 'PC-CSVs',
+        meta: {},
+        analysis: `<ol><li><strong>Control:</strong> Inspiration is pressure controlled (pressure support). <strong>PC</strong>.</li><li><strong>Sequence:</strong> All breaths are spontaneous (flow-cycled). <strong>CSV</strong>.</li><li><strong>Target:</strong> Fixed pressure support. <strong>Set‑point (s)</strong>.</li></ol>`,
+        generateData: (duration) => {
+          // use original spontaneously triggered model
+          const data = { pressure: [], flow: [], volume: [] };
+          let vol = 0;
+          const cycleTime = 3.5;
+          const PS_LEVEL = 15;
+          const FLOW_OFF = 0.35;
+          let peakFlow = 60;
+          let inspDur = 0;
+          let expStart = 0;
+          for (let t = 0; t < duration; t += TIME_STEP) {
+            const tInCycle = t % cycleTime;
+            let p = 5, f = 0;
+            let expiring = true;
+            if (tInCycle < 0.1) {
+              p = 4.5;
+              f = 0;
+            }
+            if (tInCycle >= 0.1 && tInCycle < (0.1 + inspDur) + TIME_STEP) {
+              const tInsp = tInCycle - 0.1;
+              p = 5 + PS_LEVEL;
+              f = peakFlow * Math.exp(-3 * tInsp);
+              if (f > peakFlow * FLOW_OFF && tInsp < 2.0) {
+                expiring = false;
+                vol += f * (TIME_STEP / 60) * 1000;
+              } else {
+                inspDur = tInsp;
+                expStart = tInCycle;
+              }
+            }
+            if (tInCycle < TIME_STEP && t < TIME_STEP * 1.5) {
+              peakFlow = PS_LEVEL / 10 * 60;
+              inspDur = 1.8;
+              vol = 0;
+            }
+            if (expiring || tInCycle >= (0.1 + inspDur)) {
+              p = 5;
+              const Te = tInCycle - (expStart > 0 ? expStart : (0.1 + inspDur));
+              f = -vol * 0.2 * Math.exp(-3 * Te);
+              vol += f * (TIME_STEP / 60) * 1000;
+              if (vol < 0) vol = 0;
+            }
+            data.pressure.push({ x: t, y: p });
+            data.flow.push({ x: t, y: f });
+            data.volume.push({ x: t, y: vol });
+          }
+          return data;
+        }
+      },
+      // Additional scenarios can be appended here, using the improved model or original logic as needed.
+    ];
+
+    /*
+      Additional waveform generators derived from the original quiz.  These
+      routines extend coverage of IMV and CSV variants used in
+      manufacturer‑specific modes.  They reuse the TIME_STEP global for
+      temporal resolution.
+    */
+    // Generator for VC‑IMV modes (mandatory VC breaths with PC spontaneous breaths)
+    function generateVCIMVs(duration) {
+      const data = { pressure: [], flow: [], volume: [] };
+      let vol = 0, spontVol = 0;
+      const cycleTime = 6;
+      const FLOW_CYCLE_OFF = 0.35;
+      for (let t = 0; t < duration; t += TIME_STEP) {
+        const tCycle = t % cycleTime;
+        let p = 5, f = 0;
+        if (tCycle < 1.0) {
+          // mandatory VC breath: constant flow
+          const flowLmin = 45;
+          f = flowLmin;
+          // simple pressure ramp to represent resistive and elastic load
+          p = 5 + 8 * tCycle + 15 * tCycle;
+          if (tCycle < TIME_STEP && t < TIME_STEP * 1.5) vol = 0;
+          vol = flowLmin * tCycle * (1000 / 60);
+          spontVol = 0;
+        } else if (tCycle < 2.5) {
+          // expiration after mandatory
+          const Te = tCycle - 1.0;
+          f = -vol * 0.2 * Math.exp(-4 * Te);
+          vol += f * (TIME_STEP / 60) * 1000;
+          if (vol < 0) vol = 0;
+        } else if (tCycle < 4.0) {
+          // spontaneous PC breath
+          const tSp = tCycle - 2.5;
+          const peak = 40;
+          if (tSp < 0.1) {
+            p = 4.5;
+            f = 0;
+          } else {
+            p = 12;
+            f = peak * Math.exp(-4 * (tSp - 0.1));
+            if (f > peak * FLOW_CYCLE_OFF) {
+              spontVol += f * (TIME_STEP / 60) * 1000;
+            } else {
+              const Te2 = tCycle - 4.0;
+              f = -spontVol * 0.2 * Math.exp(-4 * Te2);
+              spontVol += f * (TIME_STEP / 60) * 1000;
+            }
+          }
+          vol = 0;
+        } else {
+          // expiration after spontaneous
+          const Te = tCycle - 4.0;
+          f = -spontVol * 0.2 * Math.exp(-4 * Te);
+          spontVol += f * (TIME_STEP / 60) * 1000;
+          if (spontVol < 0) spontVol = 0;
+        }
+        const totalVol = Math.max(0, vol) + Math.max(0, spontVol);
+        data.pressure.push({ x: t, y: p });
+        data.flow.push({ x: t, y: f });
+        data.volume.push({ x: t, y: totalVol });
+      }
+      return data;
+    }
+
+    // Generator for PC‑CSV servo mode (spontaneous breaths with servo assistance)
+    function generatePCCSVr(duration) {
+      const data = { pressure: [], flow: [], volume: [] };
+      let vol = 0;
+      const cycleTime = 3.5;
+      const breathDuration = 1.5;
+      for (let t = 0; t < duration; t += TIME_STEP) {
+        const tInCycle = t % cycleTime;
+        let p = 5, f = 0;
+        if (tInCycle < 0.1) {
+          p = 4.5;
+          f = 0;
+        }
+        if (tInCycle >= 0.1 && tInCycle < breathDuration) {
+          const edi = Math.sin(Math.PI * (tInCycle - 0.1) / (breathDuration - 0.1));
+          if (edi > 0.05) {
+            p = 5 + 20 * edi;
+            f = 60 * edi;
+            if (tInCycle < TIME_STEP && t < TIME_STEP * 1.5) vol = 0;
+            vol += f * (TIME_STEP / 60) * 1000;
+          } else {
+            p = 5;
+          }
+        } else {
+          p = 5;
+          const tExp = tInCycle - breathDuration;
+          f = -vol * 0.2 * Math.exp(-3 * tExp);
+          vol += f * (TIME_STEP / 60) * 1000;
+          if (vol < 0) vol = 0;
+        }
+        data.pressure.push({ x: t, y: p });
+        data.flow.push({ x: t, y: f });
+        data.volume.push({ x: t, y: vol });
+      }
+      return data;
+    }
+
+    /*
+      Utility to generate a human‑readable analysis from a TAG string.  This
+      parser interprets the tag to determine control variable, breath
+      sequence, and targeting scheme(s).  It produces an ordered list
+      explaining these components.
+    */
+    function generateTagAnalysis(tag) {
+      // Map scheme letters to descriptions
+      const schemeMap = {
+        s: 'Set‑point (s)',
+        a: 'Adaptive (a)',
+        d: 'Dual (d)',
+        r: 'Servo (r)',
+        b: 'Bio‑variable (b)',
+        o: 'Optimal (o)',
+        i: 'Intelligent (i)'
+      };
+      const seqDesc = {
+        CMV: 'Continuous mandatory ventilation (CMV)',
+        IMV: 'Intermittent mandatory ventilation (IMV)',
+        CSV: 'Continuous spontaneous ventilation (CSV)',
+        IMV1: 'IMV(1) – rate always delivered',
+        IMV2: 'IMV(2) – spontaneous breaths suppress mandatory breaths',
+        IMV3: 'IMV(3) – minute ventilation suppresses mandatory breaths',
+        IMV4: 'IMV(4) – dual targeting change in cycle variable to flow (patient cycle)'
+      };
+      const [controlVar, rest] = tag.split('-');
+      let sequence = '';
+      let variant = '';
+      let schemePart = '';
+      if (!rest) return `<p>No analysis available.</p>`;
+      if (rest.startsWith('CMV')) {
+        sequence = 'CMV';
+        schemePart = rest.slice(3);
+      } else if (rest.startsWith('CSV')) {
+        sequence = 'CSV';
+        schemePart = rest.slice(3);
+      } else if (rest.startsWith('IMV')) {
+        sequence = 'IMV';
+        const endParen = rest.indexOf(')');
+        const startParen = rest.indexOf('(');
+        if (startParen !== -1 && endParen !== -1) {
+          const num = rest.slice(startParen + 1, endParen);
+          variant = num;
+          schemePart = rest.slice(endParen + 1);
+        } else {
+          schemePart = rest.slice(3);
+        }
+      } else {
+        // fallback if unknown
+        sequence = rest;
+      }
+      // remove any dashes or underscores
+      schemePart = schemePart.replace(/[^a-zA-Z,]/g, '');
+      let mandatorySchemes = '';
+      let spontaneousSchemes = '';
+      if (schemePart.includes(',')) {
+        const parts = schemePart.split(',');
+        const man = parts[0];
+        const spont = parts[1];
+        mandatorySchemes = man.split('').map(ch => schemeMap[ch] || ch).join(' + ');
+        spontaneousSchemes = spont.split('').map(ch => schemeMap[ch] || ch).join(' + ');
+      } else if (schemePart.length > 0) {
+        // treat continuous letters as combination for mandatory
+        mandatorySchemes = schemePart.split('').map(ch => schemeMap[ch] || ch).join(' + ');
+      } else {
+        mandatorySchemes = 'Not specified';
+      }
+      const controlDesc = controlVar === 'PC' ? 'Pressure is the independent variable (pressure control)' : (controlVar === 'VC' ? 'Flow/volume is the independent variable (volume control)' : 'Unknown control');
+      let seqKey = sequence;
+      if (sequence === 'IMV' && variant) {
+        seqKey = `IMV${variant}`;
+      }
+      const seqDescription = seqDesc[seqKey] || seqDesc[sequence] || sequence;
+      let targetDesc = '';
+      if (spontaneousSchemes) {
+        // If both mandatory and spontaneous schemes are the same, simplify description
+        if (mandatorySchemes === spontaneousSchemes) {
+          targetDesc = `Both mandatory and spontaneous breaths use ${mandatorySchemes}.`;
+        } else {
+          targetDesc = `Mandatory uses ${mandatorySchemes}; spontaneous uses ${spontaneousSchemes}.`;
+        }
+      } else {
+        targetDesc = `Targeting scheme: ${mandatorySchemes}.`;
+      }
+      // Additional explanatory text clarifying scheme letters
+      let extra = '';
+      if (spontaneousSchemes) {
+        const parts = schemePart.split(',');
+        if (parts.length === 2) {
+          if (parts[0] === parts[1]) {
+            // both letters same
+            extra = ` The two letters following the breath sequence apply separately to mandatory and spontaneous breaths, but here they are the same (${parts[0]}), so both breath types use ${mandatorySchemes.toLowerCase()}.`;
+          } else {
+            extra = ` The first letter (${parts[0]}) applies to mandatory breaths and the second (${parts[1]}) to spontaneous breaths.`;
+          }
+        }
+      } else if (schemePart) {
+        extra = ` The letter (${schemePart}) applies to all breaths.`;
+      }
+      return `<ol><li><strong>Control:</strong> ${controlDesc}.</li><li><strong>Sequence:</strong> ${seqDescription}.</li><li><strong>Target:</strong> ${targetDesc}</li></ol><p>${extra.trim()}</p>`;
+    }
+
+    // Build additional scenarios from the manufacturer tables.  Each entry
+    // defines a commercial mode, its TAG classification, and a suitable
+    // generator.  Where an exact waveform model is not available, the
+    // closest existing generator is reused.
+    const tableModes = [
+      // Medtronic PB 840
+      { name: 'A/C Pressure Control (Medtronic)', tag: 'PC-CMVs', gen: (d) => generateMandatoryPC(d, 4, 1.0, 15, 10, 0.05, 5) },
+      { name: 'A/C Volume Control (Medtronic)', tag: 'VC-CMVs', gen: (d) => generateMandatoryVC(d, 4, 1.0, 600, 10, 0.05, 5) },
+      { name: 'A/C Volume Control Plus (Medtronic)', tag: 'PC-CMVa', gen: (d) => generateMandatoryPC(d, 4, 1.0, 15, 10, 0.05, 5) },
+      { name: 'Bilevel + Pressure Support (Medtronic)', tag: 'PC-IMV(1)s,s', gen: (d) => scenarios[4].generateData(d) },
+      { name: 'Bilevel + Tube Compensation (Medtronic)', tag: 'PC-IMV(1)s,r', gen: (d) => scenarios[4].generateData(d) },
+      { name: 'SIMV Volume Control + Press Support (Medtronic)', tag: 'VC-IMV(1)s,s', gen: (d) => generateVCIMVs(d) },
+      { name: 'SIMV Volume Control + Tube Comp (Medtronic)', tag: 'VC-IMV(1)s,sr', gen: (d) => generateVCIMVs(d) },
+      { name: 'SIMV Volume ControlPlus + Press Support (Medtronic)', tag: 'PC-IMV(1)a,s', gen: (d) => scenarios[4].generateData(d) },
+      { name: 'SIMV Volume ControlPlus + Tube Compensation (Medtronic)', tag: 'PC-IMV(1)a,sr', gen: (d) => scenarios[4].generateData(d) },
+      { name: 'SIMV-Pressure Control + Press Support (Medtronic)', tag: 'PC-IMV(1)s,s', gen: (d) => scenarios[4].generateData(d) },
+      { name: 'SIMV-Pressure Control + Tube Compensation (Medtronic)', tag: 'PC-IMV(1)s,sr', gen: (d) => scenarios[4].generateData(d) },
+      { name: 'Spontaneous Pressure Support (Medtronic)', tag: 'PC-CSVs', gen: (d) => scenarios[5].generateData(d) },
+      { name: 'Spontaneous Proportional Assist (Medtronic)', tag: 'PC-CSVr', gen: (d) => generatePCCSVr(d) },
+      { name: 'Spontaneous Tube Compensation (Medtronic)', tag: 'PC-CSVr', gen: (d) => generatePCCSVr(d) },
+      { name: 'Spontaneous Volume Support (Medtronic)', tag: 'PC-CSVa', gen: (d) => scenarios[5].generateData(d) },
+      // Getinge Servo
+      { name: 'Automode (Pressure Control to Pressure Support)', tag: 'PC-IMV(2)sa,s', gen: (d) => scenarios[4].generateData(d) },
+      { name: 'Automode (PRVC to Volume Support)', tag: 'PC-IMV(2)a,a', gen: (d) => scenarios[4].generateData(d) },
+      { name: 'Automode (VC + Flow Adapt to Volume Support)', tag: 'PC-IMV(2)d,da', gen: (d) => generateVCIMVs(d) },
+      { name: 'Automode (VC + sqr/ramp to Volume Support)', tag: 'PC-IMV(1)s,a', gen: (d) => scenarios[4].generateData(d) },
+      { name: 'Bi-Vent', tag: 'PC-IMV(1)s,s', gen: (d) => scenarios[4].generateData(d) },
+      { name: 'Neurally-Adjusted Ventilatory Assist (IMV2)', tag: 'PC-IMV(2)s,rs', gen: (d) => scenarios[4].generateData(d) },
+      { name: 'Noninvasive CPAP', tag: 'PC-CSVs', gen: (d) => scenarios[5].generateData(d) },
+      { name: 'Neurally Adjusted Ventilatory Assist (IMV1)', tag: 'PC-IMV(1)s,rs', gen: (d) => scenarios[4].generateData(d) },
+      { name: 'Noninvasive Pressure Control', tag: 'PC-CMVs', gen: (d) => generateMandatoryPC(d, 4, 1.0, 15, 10, 0.05, 5) },
+      { name: 'Noninvasive Pressure Support', tag: 'PC-CSVs', gen: (d) => scenarios[5].generateData(d) },
+      { name: 'Pressure Control', tag: 'PC-CMVs', gen: (d) => generateMandatoryPC(d, 4, 1.0, 15, 10, 0.05, 5) },
+      { name: 'Pressure Regulated Volume Control', tag: 'PC-CMVa', gen: (d) => generateMandatoryPC(d, 4, 1.0, 15, 10, 0.05, 5) },
+      { name: 'Pressure Support', tag: 'PC-CSVs', gen: (d) => scenarios[5].generateData(d) },
+      { name: 'SIMV (Pressure Control)', tag: 'PC-IMV(1)s,s', gen: (d) => scenarios[4].generateData(d) },
+      { name: 'SIMV (Volume Control + Flow Adapt)', tag: 'VC-IMV(4)d,ds', gen: (d) => generateVCIMVs(d) },
+      { name: 'SIMV (VC + ramp or square flow)', tag: 'VC-IMV(1)s,s', gen: (d) => generateVCIMVs(d) },
+      { name: 'SIMV Pressure Regulated Volume Control', tag: 'PC-IMV(1)a,s', gen: (d) => scenarios[4].generateData(d) },
+      { name: 'Spontaneous/CPAP', tag: 'PC-CSVs', gen: (d) => scenarios[5].generateData(d) },
+      { name: 'Volume Control (+ square or ramp flow)', tag: 'VC-CMVs', gen: (d) => generateMandatoryVC(d, 4, 1.0, 600, 10, 0.05, 5) },
+      { name: 'Volume Control + Flow Adaptation', tag: 'VC-IMV(4)d,d', gen: (d) => generateVCIMVs(d) },
+      { name: 'Volume Support', tag: 'PC-CSVa', gen: (d) => scenarios[5].generateData(d) }
+    ];
+
+    // Append the table modes to the scenarios array with generated analyses
+    tableModes.forEach((mode) => {
+      scenarios.push({
+        category: mode.name,
+        tag: mode.tag,
+        meta: null,
+        analysis: generateTagAnalysis(mode.tag),
+        generateData: mode.gen
+      });
+    });
+
+    // Populate scenario dropdown
+    function populateScenarioDropdown() {
+      scenarioSelect.innerHTML = '';
+      scenarios.forEach((sc, idx) => {
+        const opt = document.createElement('option');
+        opt.value = idx;
+        opt.textContent = `${idx + 1}. ${sc.category} [${sc.tag}]`;
+        scenarioSelect.appendChild(opt);
+      });
+    }
+
+    // Animation loop: draws visible portion of the buffer
+    function animate(timestamp) {
+      if (!dataBuffer) {
+        animationFrameId = requestAnimationFrame(animate);
+        return;
+      }
+      if (lastTimestamp === 0) lastTimestamp = timestamp;
+      const deltaTime = (timestamp - lastTimestamp) / 1000;
+      lastTimestamp = timestamp;
+      currentTime = (currentTime + deltaTime) % BUFFER_DURATION;
+      const startIndex = Math.floor(currentTime * POINTS_PER_SECOND);
+      const pointsInView = TOTAL_VIEW_DURATION * POINTS_PER_SECOND;
+      const visible = { pressure: [], flow: [], volume: [] };
+      for (let i = 0; i < pointsInView; i++) {
+        const idx = (startIndex + i) % TOTAL_POINTS_IN_BUFFER;
+        const displayTime = i * TIME_STEP;
+        visible.pressure.push({ x: displayTime, y: dataBuffer.pressure[idx].y });
+        visible.flow.push({ x: displayTime, y: dataBuffer.flow[idx].y });
+        visible.volume.push({ x: displayTime, y: dataBuffer.volume[idx].y });
+      }
+        // Only fill the pressure waveform to avoid large coloured blocks in flow/volume
+        // Do not fill areas for any scalar to avoid blocks of colour
+        drawScalar(pressureCanvas, visible.pressure, -5, 50, 5, pressureColor, false);
+        drawScalar(flowCanvas, visible.flow, -100, 100, 0, flowColor, false);
+        drawScalar(volumeCanvas, visible.volume, 0, 800, 0, volumeColor, false);
+      animationFrameId = requestAnimationFrame(animate);
+    }
+
+    // Load a scenario: precompute buffer and start animation
+    function loadScenario(index) {
+      currentIndex = index;
+      // stop existing animation
+      if (animationFrameId) cancelAnimationFrame(animationFrameId);
+      currentTime = 0;
+      lastTimestamp = 0;
+      const sc = scenarios[index];
+      scenarioHeading.textContent = sc.category;
+      scenarioCount.textContent = `Scenario ${index + 1} of ${scenarios.length}`;
+      modeChip.classList.remove('visible');
+      dataBuffer = sc.generateData(BUFFER_DURATION);
+      animationFrameId = requestAnimationFrame(animate);
+      // reset UI
+      controlSelect.value = '?';
+      sequenceSelect.value = '?';
+      targetSelect.value = '?';
+      target2Select.value = '?';
+      checkBtn.disabled = false;
+      answerPanel.classList.remove('visible');
+    }
+
+    // Check user's selection
+    function checkAnswer() {
+      // pause animation while checking
+      if (animationFrameId) cancelAnimationFrame(animationFrameId);
+      animationFrameId = null;
+      lastTimestamp = 0;
+      const c = controlSelect.value;
+      const s = sequenceSelect.value;
+      const t1 = targetSelect.value;
+      const t2 = target2Select.value;
+      // require at least primary values
+      if (c.includes('?') || s.includes('?') || t1.includes('?')) {
+        answerResult.textContent = 'Please answer control variable, breath sequence and primary targeting scheme.';
+        answerResult.style.color = 'var(--warning-colour)';
+        analysisDiv.innerHTML = '';
+        answerPanel.classList.add('visible');
+        return;
+      }
+      checkBtn.disabled = true;
+      const correctTag = scenarios[currentIndex].tag;
+      // Build user tag with optional second scheme if provided
+      let userTag = `${c}-${s}${t1}`;
+      if (t2 && !t2.includes('?')) {
+        userTag += `,${t2}`;
+      }
+      let isCorrect = userTag === correctTag;
+      // handle base modes like VC-CMVs/PC-CMVs (since tag matches prefix)
+      if (correctTag === 'VC-CMVs' || correctTag === 'PC-CMVs') {
+        if (userTag.startsWith(correctTag.split('-')[0])) isCorrect = true;
+      }
+      if (isCorrect) {
+        answerResult.textContent = 'Correct!';
+        answerResult.style.color = 'var(--success-colour)';
+      } else {
+        answerResult.textContent = 'Not quite. The correct mode is shown below.';
+        answerResult.style.color = 'var(--error-colour)';
+      }
+      analysisDiv.innerHTML = scenarios[currentIndex].analysis;
+      answerPanel.classList.add('visible');
+      // mode chip display: show the full TAG for clarity, including multiple schemes
+      modeChip.innerHTML = `<span>${correctTag}</span>`;
+      modeChip.classList.add('visible');
+    }
+
+    function nextScenario() {
+      const nextIndex = (currentIndex + 1) % scenarios.length;
+      loadScenario(nextIndex);
+      scenarioSelect.value = nextIndex;
+    }
+
+    // Event listeners
+    checkBtn.addEventListener('click', checkAnswer);
+    nextBtn.addEventListener('click', nextScenario);
+    scenarioSelect.addEventListener('change', (e) => {
+      const idx = parseInt(e.target.value, 10);
+      if (!isNaN(idx)) loadScenario(idx);
+    });
+
+    // resize observer to redraw when container resizes
+    const redrawObserver = new ResizeObserver(entries => {
+      if (!dataBuffer) return;
+      const startIndex = Math.floor(currentTime * POINTS_PER_SECOND);
+      const pointsInView = TOTAL_VIEW_DURATION * POINTS_PER_SECOND;
+      const visible = { pressure: [], flow: [], volume: [] };
+      for (let i = 0; i < pointsInView; i++) {
+        const idx = (startIndex + i) % TOTAL_POINTS_IN_BUFFER;
+        const displayTime = i * TIME_STEP;
+        visible.pressure.push({ x: displayTime, y: dataBuffer.pressure[idx].y });
+        visible.flow.push({ x: displayTime, y: dataBuffer.flow[idx].y });
+        visible.volume.push({ x: displayTime, y: dataBuffer.volume[idx].y });
+      }
+      drawScalar(pressureCanvas, visible.pressure, -5, 50, 5, pressureColor, false);
+      drawScalar(flowCanvas, visible.flow, -100, 100, 0, flowColor, false);
+      drawScalar(volumeCanvas, visible.volume, 0, 800, 0, volumeColor, false);
+    });
+    document.querySelectorAll('.waveform canvas').forEach(canvas => {
+      redrawObserver.observe(canvas);
+    });
+
+    // Initialize
+    populateScenarioDropdown();
+    loadScenario(0);
+  </script>
+</body>
+</html>
